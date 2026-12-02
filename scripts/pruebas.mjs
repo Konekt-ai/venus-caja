@@ -1269,6 +1269,106 @@ comprobar(
   mov.inventarioDelLugar("tienda").find((p) => p.id === D.id)?.piezas === 2
 );
 
+// --- La cola de ventas sin internet ------------------------------------
+// Corre en el navegador: aqui se le da un localStorage de mentiras y se
+// hace pasar por el servidor. Lo que importa: una venta cobrada NUNCA se
+// borra sola. Antes, si al volver el internet la sesion ya se habia cerrado
+// (el SUNMI se quedo sin pila), el servidor contestaba 401 y la caja la
+// tiraba como si fuera una venta mala.
+seccion("La cola de ventas sin internet");
+{
+  const guardado = new Map();
+  globalThis.window = {
+    localStorage: {
+      getItem: (k) => (guardado.has(k) ? guardado.get(k) : null),
+      setItem: (k, v) => guardado.set(k, String(v)),
+      removeItem: (k) => guardado.delete(k),
+    },
+    navigator: {},
+    crypto: globalThis.crypto,
+  };
+  const fetchOriginal = globalThis.fetch;
+  let contestar = () => new Response("{}", { status: 200 });
+  let llamadas = 0;
+  globalThis.fetch = async (...args) => {
+    llamadas++;
+    return contestar(...args);
+  };
+  const json = (cuerpo, status = 200) =>
+    new Response(JSON.stringify(cuerpo), { status, headers: { "Content-Type": "application/json" } });
+
+  const alm = await import(pathToFileURL(path.join(RAIZ, "src", "lib", "almacen.ts")).href);
+  const ventaDeCola = (id, folio) => ({
+    id,
+    folio,
+    caja: "T1",
+    vendedora_id: 1,
+    vendedora_nombre: "ANA",
+    lineas: [{ modelo_id: 1, codigo: "X1", descripcion: "", piezas: 1, precio: 100 }],
+    descuento_tipo: "",
+    descuento_valor: 0,
+    forma_pago: "efectivo",
+    recibido: 100,
+    nota: "",
+    fecha_local: "2026-12-01 12:00:00",
+  });
+  alm.encolar(ventaDeCola("v1", "T1-000001"));
+  alm.encolar(ventaDeCola("v2", "T1-000002"));
+  alm.encolar(ventaDeCola("v3", "T1-000003"));
+
+  // Se apago y al volver la sesion ya no sirve.
+  contestar = () => json({ ok: false, error: "La sesion se cerro." }, 401);
+  llamadas = 0;
+  let r = await alm.vaciarCola();
+  comprobar("con la sesion cerrada avisa que hay que volver a entrar", r.sesionCerrada === true);
+  iguales("y las tres ventas siguen en la cola", r.pendientes, 3);
+  iguales("ni las intenta todas: con la primera basta para saber", llamadas, 1);
+  iguales("y ninguna se aparta como rechazada", alm.rechazadas().length, 0);
+
+  // Sin internet del todo.
+  contestar = () => {
+    throw new TypeError("Failed to fetch");
+  };
+  r = await alm.vaciarCola();
+  comprobar("sin internet tampoco se borra nada", r.pendientes === 3 && r.sesionCerrada === false);
+
+  // Una pagina del WiFi (o del tunel) en lugar de la respuesta del servidor.
+  contestar = () => new Response("<html>Inicia sesion en el WiFi</html>", { status: 200 });
+  r = await alm.vaciarCola();
+  iguales("una pagina que no es la respuesta del servidor no cuenta como subida", [r.subidas, r.pendientes], [0, 3]);
+
+  // Ya con sesion: una entra, otra la rechaza el servidor, otra le toca el servidor caido.
+  contestar = (_url, init) => {
+    const id = JSON.parse(init.body).id;
+    if (id === "v1") return json({ ok: true, datos: { folio: "T1-000001" } });
+    if (id === "v2") return json({ ok: false, error: "Ya no existe el modelo X1 en el catalogo." }, 400);
+    return new Response("Bad gateway", { status: 502 });
+  };
+  r = await alm.vaciarCola();
+  iguales("la que guardo el servidor sale de la cola; la del servidor caido se queda", [r.subidas, r.pendientes], [1, 1]);
+  iguales("la rechazada no se tira: se aparta", r.rechazadasNuevas, 1);
+  iguales(
+    "y se guarda con el motivo que dio el servidor",
+    alm.rechazadas().map((x) => [x.venta.folio, x.motivo]),
+    [["T1-000002", "Ya no existe el modelo X1 en el catalogo."]]
+  );
+
+  alm.reintentarRechazada("v2");
+  iguales("reintentarla la regresa a la cola", [alm.cola().length, alm.rechazadas().length], [2, 0]);
+  contestar = () => json({ ok: true, datos: {} });
+  r = await alm.vaciarCola();
+  iguales("y en cuanto el servidor la acepta, se sube", [r.subidas, r.pendientes], [2, 0]);
+
+  contestar = () => json({ ok: false, error: "No alcanza." }, 400);
+  alm.encolar(ventaDeCola("v4", "T1-000004"));
+  await alm.vaciarCola();
+  alm.descartarRechazada("v4");
+  iguales("quitar una rechazada solo pasa si alguien lo decide", [alm.cola().length, alm.rechazadas().length], [0, 0]);
+
+  globalThis.fetch = fetchOriginal;
+  delete globalThis.window;
+}
+
 // --- Recoger -----------------------------------------------------------
 db.close();
 try {

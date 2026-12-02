@@ -18,6 +18,7 @@ const LLAVE_ESPERA = "venus_caja_espera";
 const LLAVE_FOLIO = "venus_caja_folio";
 const LLAVE_EN_CURSO = "venus_caja_en_curso";
 const LLAVE_VENDEDORAS = "venus_caja_vendedoras";
+const LLAVE_RECHAZADAS = "venus_caja_rechazadas";
 
 function leer<T>(llave: string, siNoHay: T): T {
   try {
@@ -127,6 +128,14 @@ export function ajustarFolioLocal(caja: string, numero: number): void {
 
 export type EnCola = { venta: VentaParaGuardar; intentos: number };
 
+/**
+ * Una venta que el servidor no quiso guardar, con lo que dijo. NO se tira:
+ * se queda aqui, a la vista en la pantalla de cobrar, hasta que alguien la
+ * reintente o diga que ya la capturo a mano. Antes se borraba sola y la
+ * venta desaparecia sin que nadie se enterara.
+ */
+export type Rechazada = { venta: VentaParaGuardar; motivo: string; cuando: string };
+
 export function encolar(venta: VentaParaGuardar): void {
   const cola = leer<EnCola[]>(LLAVE_COLA, []);
   cola.push({ venta, intentos: 0 });
@@ -151,54 +160,146 @@ export function contarIntento(id: string): void {
   escribir(LLAVE_COLA, actual);
 }
 
+export function rechazadas(): Rechazada[] {
+  return leer<Rechazada[]>(LLAVE_RECHAZADAS, []);
+}
+
 /**
- * Intenta subir lo que este pendiente. Se llama al cobrar, al volver la
- * conexion y cada minuto.
+ * Pasa una venta de la cola a las rechazadas. Primero se escribe en las
+ * rechazadas y despues se saca de la cola: si algo se interrumpe a la mitad,
+ * la venta queda repetida en las dos listas (y el servidor no la guarda dos
+ * veces, por su id), nunca en ninguna.
  */
-export async function vaciarCola(): Promise<{
+function apartarRechazada(venta: VentaParaGuardar, motivo: string): void {
+  const lista = rechazadas().filter((r) => r.venta.id !== venta.id);
+  lista.push({ venta, motivo, cuando: new Date().toISOString() });
+  escribir(LLAVE_RECHAZADAS, lista);
+  sacarDeCola(venta.id);
+}
+
+/** Vuelve a mandar una rechazada a la cola, por si ya se arreglo lo que fallaba. */
+export function reintentarRechazada(id: string): void {
+  const lista = rechazadas();
+  const esa = lista.find((r) => r.venta.id === id);
+  if (!esa) return;
+  if (!cola().some((c) => c.venta.id === id)) {
+    const actual = cola();
+    actual.push({ venta: esa.venta, intentos: 0 });
+    escribir(LLAVE_COLA, actual);
+  }
+  escribir(
+    LLAVE_RECHAZADAS,
+    lista.filter((r) => r.venta.id !== id)
+  );
+}
+
+/** Quitar una rechazada que ya se capturo de otra forma. Lo decide una persona. */
+export function descartarRechazada(id: string): void {
+  escribir(
+    LLAVE_RECHAZADAS,
+    rechazadas().filter((r) => r.venta.id !== id)
+  );
+}
+
+/**
+ * Pedirle al navegador que no borre lo de la caja aunque el telefono se quede
+ * sin espacio. Sin esto, Android puede limpiar los datos de las paginas para
+ * hacer lugar, y ahi irian las ventas sin subir. No todos los navegadores lo
+ * conceden (o lo conceden sin preguntar); si no, se sigue igual.
+ */
+export function pedirQueNoSeBorre(): void {
+  try {
+    const almacen = window.navigator.storage;
+    if (almacen && typeof almacen.persist === "function") void almacen.persist().catch(() => {});
+  } catch {
+    // Navegador viejo: no hay a quien pedirselo.
+  }
+}
+
+export type ResultadoDeSubir = {
   subidas: number;
   pendientes: number;
   cambiosDeFolio: { enviado: string; quedo: string }[];
-}> {
+  /**
+   * El servidor dijo que la sesion se cerro (vencio, o se apago el equipo y
+   * se perdio). Las ventas se quedan en la cola; hay que volver a entrar con
+   * el PIN para que se suban.
+   */
+  sesionCerrada: boolean;
+  /** Cuantas se apartaron como rechazadas en esta vuelta. */
+  rechazadasNuevas: number;
+};
+
+/**
+ * Intenta subir lo que este pendiente. Se llama al abrir la pantalla, al
+ * cobrar, al volver la conexion y cada minuto.
+ *
+ * Una venta solo sale de la cola cuando el servidor contesta que la guardo.
+ * Cualquier otra cosa la deja donde esta, o la aparta como rechazada si el
+ * servidor la reviso y dijo que no. Nunca se borra sola.
+ */
+export async function vaciarCola(): Promise<ResultadoDeSubir> {
   let subidas = 0;
+  let rechazadasNuevas = 0;
+  let sesionCerrada = false;
   const cambiosDeFolio: { enviado: string; quedo: string }[] = [];
 
   for (const pendiente of cola()) {
+    let respuesta: Response;
     try {
-      const respuesta = await fetch("/api/venta", {
+      respuesta = await fetch("/api/venta", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(pendiente.venta),
       });
-      if (respuesta.ok) {
-        // El servidor respeta el folio que se imprimio, salvo que ya
-        // estuviera ocupado. Si le toco otro hay que decirlo: la clienta se
-        // fue con un papel que ya no coincide con el registro.
-        try {
-          const cuerpo = (await respuesta.json()) as { datos?: { folio?: string } };
-          const quedo = cuerpo?.datos?.folio;
-          const enviado = pendiente.venta.folio;
-          if (quedo && enviado && quedo !== enviado) cambiosDeFolio.push({ enviado, quedo });
-        } catch {
-          // Sin cuerpo que leer: la venta se subio igual, es lo que importa.
-        }
-        sacarDeCola(pendiente.venta.id);
-        subidas++;
-        continue;
-      }
-      // Si el servidor la rechaza por algo de la venta misma (400), reintentar
-      // no va a servir de nada: se saca de la cola para no atorar a las demas.
-      if (respuesta.status >= 400 && respuesta.status < 500) {
-        sacarDeCola(pendiente.venta.id);
-        continue;
-      }
-      contarIntento(pendiente.venta.id);
     } catch {
       // Sin conexion: se queda para la proxima.
       contarIntento(pendiente.venta.id);
+      continue;
     }
+
+    // La sesion se cerro. No es culpa de la venta: con el PIN de nuevo se
+    // sube igual. Y si a esta le paso, a las demas tambien, asi que ni se
+    // intentan.
+    if (respuesta.status === 401) {
+      sesionCerrada = true;
+      break;
+    }
+
+    type Cuerpo = { ok?: boolean; error?: string; datos?: { folio?: string } };
+    let cuerpo: Cuerpo | null = null;
+    try {
+      cuerpo = (await respuesta.json()) as Cuerpo | null;
+    } catch {
+      cuerpo = null;
+    }
+
+    if (respuesta.ok && cuerpo?.ok === true) {
+      // El servidor respeta el folio que se imprimio, salvo que ya
+      // estuviera ocupado. Si le toco otro hay que decirlo: la clienta se
+      // fue con un papel que ya no coincide con el registro.
+      const quedo = cuerpo.datos?.folio;
+      const enviado = pendiente.venta.folio;
+      if (quedo && enviado && quedo !== enviado) cambiosDeFolio.push({ enviado, quedo });
+      sacarDeCola(pendiente.venta.id);
+      subidas++;
+      continue;
+    }
+
+    // El servidor la reviso y dijo que no (400): reintentarla igual no va a
+    // servir y atoraria a las demas. Se aparta con su motivo, a la vista.
+    if (respuesta.status === 400 && cuerpo && cuerpo.ok === false) {
+      apartarRechazada(pendiente.venta, cuerpo.error || "El servidor no la quiso guardar.");
+      rechazadasNuevas++;
+      continue;
+    }
+
+    // Cualquier otra cosa (el servidor apagado, el tunel caido, una pagina
+    // del WiFi en lugar de la respuesta): no se sabe si se guardo, asi que se
+    // queda en la cola. Si si se habia guardado, el id evita que se repita.
+    contarIntento(pendiente.venta.id);
   }
-  return { subidas, pendientes: cola().length, cambiosDeFolio };
+  return { subidas, pendientes: cola().length, cambiosDeFolio, sesionCerrada, rechazadasNuevas };
 }
 
 // --- La venta que se esta cobrando ----------------------------------------

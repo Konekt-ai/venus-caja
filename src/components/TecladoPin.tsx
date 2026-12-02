@@ -2,6 +2,7 @@
 
 import { useActionState, useEffect, useRef, useState } from "react";
 import { entrar } from "@/acciones/sesion";
+import { cola, rechazadas } from "@/lib/almacen";
 import { Boton } from "./ui";
 import { IconoCandado, IconoMenos } from "./iconos";
 
@@ -16,6 +17,14 @@ export default function TecladoPin({ negocio }: { negocio: string }) {
   const [pin, setPin] = useState("");
   const [error, accion, enviando] = useActionState(entrar, null);
   const formulario = useRef<HTMLFormElement>(null);
+  // Lo que este equipo tiene guardado sin subir. Si se apago con ventas
+  // pendientes, aqui es donde lo ven primero: estan a salvo y se suben en
+  // cuanto entren.
+  const [sinSubir, setSinSubir] = useState({ pendientes: 0, conProblema: 0 });
+
+  useEffect(() => {
+    setSinSubir({ pendientes: cola().length, conProblema: rechazadas().length });
+  }, []);
 
   const teclear = (digito: string) => {
     setPin((antes) => (antes.length >= 8 ? antes : antes + digito));
@@ -38,6 +47,26 @@ export default function TecladoPin({ negocio }: { negocio: string }) {
           <p className="marca text-3xl">{negocio}</p>
           <p className="etiqueta mt-2">Caja</p>
         </div>
+
+        {sinSubir.pendientes > 0 || sinSubir.conProblema > 0 ? (
+          <div className="mb-4 rounded-sm border-l-2 border-oro bg-oro-tenue px-4 py-3 text-sm text-tinta">
+            {sinSubir.pendientes > 0 ? (
+              <p>
+                <strong>
+                  {sinSubir.pendientes === 1 ? "Hay 1 venta" : `Hay ${sinSubir.pendientes} ventas`} guardadas en este
+                  equipo sin subir.
+                </strong>{" "}
+                No se perdieron: entra con el PIN y se suben solas.
+              </p>
+            ) : null}
+            {sinSubir.conProblema > 0 ? (
+              <p className={sinSubir.pendientes > 0 ? "mt-1" : ""}>
+                {sinSubir.conProblema === 1 ? "1 venta tiene" : `${sinSubir.conProblema} ventas tienen`} un problema;
+                al entrar se ven en &quot;con problema&quot;.
+              </p>
+            ) : null}
+          </div>
+        ) : null}
 
         <form ref={formulario} action={accion} className="rounded-sm border border-linea bg-papel p-6">
           <input type="hidden" name="pin" value={pin} />

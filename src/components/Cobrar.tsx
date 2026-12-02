@@ -8,17 +8,22 @@ import {
   catalogoGuardado,
   cola,
   dejarEnEspera,
+  descartarRechazada,
   encolar,
   guardarCatalogo,
   guardarVendedoras,
   guardarVentaEnCurso,
   idUnico,
+  pedirQueNoSeBorre,
+  rechazadas,
+  reintentarRechazada,
   retomarDeEspera,
   siguienteFolioLocal,
   vaciarCola,
   ventaEnCurso,
   vendedorasGuardadas,
   ventasEnEspera,
+  type Rechazada,
   type VentaEnEspera,
 } from "@/lib/almacen";
 import { buscar, hayEmpate, partirCantidad } from "@/lib/busqueda";
@@ -132,6 +137,12 @@ export default function Cobrar({
   const [verEspera, setVerEspera] = useState(false);
   const [aviso, setAviso] = useState<Aviso>(null);
   const [pendientes, setPendientes] = useState(0);
+  // El servidor dijo que la sesion se cerro: las ventas se quedan en la cola
+  // hasta que vuelvan a entrar con el PIN.
+  const [sesionCerrada, setSesionCerrada] = useState(false);
+  // Ventas que el servidor no quiso guardar. Se quedan a la vista.
+  const [conProblema, setConProblema] = useState<Rechazada[]>([]);
+  const [verProblemas, setVerProblemas] = useState(false);
   const [enLinea, setEnLinea] = useState(true);
   const [menuVendedora, setMenuVendedora] = useState(false);
   // Pantalla tactil (el SUNMI del tianguis, un telefono): el buscador no saca
@@ -170,7 +181,9 @@ export default function Cobrar({
     ajustarFolioLocal(caja, ultimoFolio);
     setEspera(ventasEnEspera());
     setPendientes(cola().length);
+    setConProblema(rechazadas());
     setEnLinea(window.navigator.onLine);
+    pedirQueNoSeBorre();
 
     // La venta que estaba a medias vuelve sola: si cambiaron de vendedora a
     // mitad del cobro, o si alguien recargo sin querer, nadie tiene que
@@ -197,8 +210,22 @@ export default function Cobrar({
 
   // --- Subir lo pendiente -------------------------------------------------
   const sincronizar = useCallback(async () => {
-    const { subidas, pendientes: quedan, cambiosDeFolio } = await vaciarCola();
+    const { subidas, pendientes: quedan, cambiosDeFolio, sesionCerrada: cerrada, rechazadasNuevas } =
+      await vaciarCola();
     setPendientes(quedan);
+    setSesionCerrada(cerrada);
+    setConProblema(rechazadas());
+
+    if (rechazadasNuevas > 0) {
+      setAviso({
+        tipo: "error",
+        texto:
+          rechazadasNuevas === 1
+            ? 'Una venta no se pudo guardar. Esta en "con problema", arriba, con el motivo.'
+            : `${rechazadasNuevas} ventas no se pudieron guardar. Estan en "con problema", arriba, con el motivo.`,
+      });
+      return;
+    }
 
     const cambio = cambiosDeFolio[0];
     if (cambio) {
@@ -264,6 +291,7 @@ export default function Cobrar({
       cambiandoPrecio !== null ||
       pidiendoDescuento ||
       verEspera ||
+      verProblemas ||
       menuVendedora ||
       texto !== "" ||
       pendientes > 0;
@@ -271,7 +299,13 @@ export default function Cobrar({
     catalogoNuevo.current = null;
     setCatalogo(nuevo.catalogo);
     ajustarFolioLocal(caja, nuevo.ultimo_folio);
-  }, [descargas, lineas.length, pagando, pidiendoPrecio, cambiandoPrecio, pidiendoDescuento, verEspera, menuVendedora, texto, pendientes]);
+  }, [descargas, lineas.length, pagando, pidiendoPrecio, cambiandoPrecio, pidiendoDescuento, verEspera, verProblemas, menuVendedora, texto, pendientes]);
+
+  // Al abrir la pantalla se intenta subir de una vez: si el equipo se apago
+  // con ventas pendientes, no hay por que esperar al primer minuto.
+  useEffect(() => {
+    void sincronizar();
+  }, [sincronizar]);
 
   useEffect(() => {
     const volvio = () => {
@@ -601,6 +635,7 @@ export default function Cobrar({
         cambiandoPrecio !== null ||
         pidiendoDescuento ||
         verEspera ||
+        verProblemas ||
         menuVendedora;
 
       if (e.key === "F4") {
@@ -642,6 +677,7 @@ export default function Cobrar({
           setCambiandoPrecio(null);
           setPidiendoDescuento(false);
           setVerEspera(false);
+          setVerProblemas(false);
           setMenuVendedora(false);
           enfocarBuscador();
         } else if (texto) {
@@ -683,6 +719,7 @@ export default function Cobrar({
     cambiandoPrecio,
     pidiendoDescuento,
     verEspera,
+    verProblemas,
     abrirCobro,
     guardarEspera,
     espera.length,
@@ -717,6 +754,18 @@ export default function Cobrar({
                 <span className="hidden sm:inline">{pendientes === 1 ? " venta por subir" : " ventas por subir"}</span>
                 <span className="sm:hidden"> por subir</span>
               </Insignia>
+            ) : null}
+            {conProblema.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => setVerProblemas(true)}
+                className="flex items-center gap-1 whitespace-nowrap rounded-sm border border-rojo bg-rojo-palido px-2 py-1 text-xs font-semibold text-rojo"
+                aria-label={`${conProblema.length} con problema`}
+              >
+                <IconoAlerta tamano={13} />
+                {conProblema.length}
+                <span className="hidden sm:inline"> con problema</span>
+              </button>
             ) : null}
             {!enLinea ? (
               <Insignia tono="aviso">
@@ -878,6 +927,23 @@ export default function Cobrar({
                 </li>
               ))}
             </ul>
+          ) : null}
+
+          {sesionCerrada && pendientes > 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-sm border-l-2 border-oro bg-oro-tenue px-4 py-3 text-sm text-tinta">
+              <span className="flex items-center gap-2 font-medium">
+                <IconoAlerta tamano={16} />
+                {pendientes === 1 ? "Hay 1 venta" : `Hay ${pendientes} ventas`} sin subir y la sesion se cerro. Estan
+                guardadas aqui: entra de nuevo con el PIN y se suben solas.
+              </span>
+              <button
+                type="button"
+                onClick={() => router.push("/entrar")}
+                className="rounded-sm border border-linea-fuerte bg-papel px-3 py-1.5 text-sm font-semibold hover:border-oro"
+              >
+                Entrar de nuevo
+              </button>
+            </div>
           ) : null}
 
           {aviso ? (
@@ -1073,6 +1139,28 @@ export default function Cobrar({
             setDescuentoValor(valor);
             setPidiendoDescuento(false);
             enfocarBuscador();
+          }}
+        />
+      ) : null}
+
+      {verProblemas ? (
+        <VentanaProblemas
+          ventas={conProblema}
+          onCerrar={() => {
+            setVerProblemas(false);
+            enfocarBuscador();
+          }}
+          onReintentar={(id) => {
+            reintentarRechazada(id);
+            setConProblema(rechazadas());
+            setPendientes(cola().length);
+            void sincronizar();
+          }}
+          onQuitar={(id) => {
+            descartarRechazada(id);
+            const quedan = rechazadas();
+            setConProblema(quedan);
+            if (!quedan.length) setVerProblemas(false);
           }}
         />
       ) : null}
@@ -1587,6 +1675,95 @@ function VentanaEspera({
                   </div>
                   <span className="cifra text-base font-semibold">{pesos(total)}</span>
                 </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </Ventana>
+  );
+}
+
+/**
+ * Las ventas que el servidor no quiso guardar, con lo que dijo. Ya se
+ * cobraron (la clienta se fue con su ticket), asi que no se pueden perder:
+ * se reintentan cuando se arregle lo que fallaba, o se quitan cuando alguien
+ * ya las capturo de otra forma. Quitar pide un segundo toque.
+ */
+function VentanaProblemas({
+  ventas,
+  onCerrar,
+  onReintentar,
+  onQuitar,
+}: {
+  ventas: Rechazada[];
+  onCerrar: () => void;
+  onReintentar: (id: string) => void;
+  onQuitar: (id: string) => void;
+}) {
+  const [quitando, setQuitando] = useState<string | null>(null);
+  return (
+    <Ventana titulo="Ventas con problema" onCerrar={onCerrar}>
+      <p className="mb-3 text-sm text-humo">
+        Se cobraron pero el sistema no las quiso guardar. Siguen aqui hasta que se reintenten o se quiten.
+      </p>
+      {ventas.length === 0 ? (
+        <p className="text-sm text-humo">No hay ninguna.</p>
+      ) : (
+        <ul className="max-h-[60vh] divide-y divide-linea overflow-y-auto">
+          {ventas.map(({ venta, motivo }) => {
+            const total = venta.lineas.reduce((a, l) => a + l.precio * l.piezas, 0);
+            return (
+              <li key={venta.id} className="py-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="codigo text-sm">{venta.folio || "Sin folio"}</p>
+                    <p className="text-xs text-humo">
+                      {venta.fecha_local} - {venta.vendedora_nombre || "Sin vendedora"} -{" "}
+                      {venta.lineas.map((l) => `${l.codigo} x${l.piezas}`).join(", ")}
+                    </p>
+                  </div>
+                  <span className="cifra text-base font-semibold">{pesos(total)}</span>
+                </div>
+                <p className="mt-1 text-sm text-rojo">{motivo}</p>
+                {quitando === venta.id ? (
+                  <div className="mt-2 rounded-sm border border-rojo bg-rojo-palido p-2 text-sm">
+                    <p>Quitala solo si ya la capturaste de otra forma. No se puede deshacer.</p>
+                    <div className="mt-2 flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setQuitando(null)}
+                        className="rounded-sm border border-linea-fuerte bg-papel px-3 py-1.5 font-semibold"
+                      >
+                        Mejor no
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onQuitar(venta.id)}
+                        className="rounded-sm border border-rojo bg-papel px-3 py-1.5 font-semibold text-rojo"
+                      >
+                        Si, quitar
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="mt-2 flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onReintentar(venta.id)}
+                      className="rounded-sm border border-linea-fuerte bg-papel px-3 py-1.5 text-sm font-semibold hover:border-oro"
+                    >
+                      Reintentar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setQuitando(venta.id)}
+                      className="rounded-sm border border-linea px-3 py-1.5 text-sm text-humo hover:text-rojo"
+                    >
+                      Quitar
+                    </button>
+                  </div>
+                )}
               </li>
             );
           })}
