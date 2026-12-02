@@ -4,13 +4,12 @@ import { useState, useTransition } from "react";
 import {
   agregarVendedora,
   cambiarVendeEn,
-  ponerPin,
+  eliminarVendedora,
   ponerPinCuenta,
-  quitarPin,
   quitarPinDeCuenta,
 } from "@/acciones/vendedoras";
-import { OPCIONES_VENDE_EN, type VendeEn } from "@/lib/lugar";
 import type { Vendedora } from "@/lib/consultas";
+import { OPCIONES_VENDE_EN, type VendeEn } from "@/lib/lugar";
 import { Aviso, Boton, Insignia, Tarjeta } from "./ui";
 import { IconoCandado, IconoPersona } from "./iconos";
 
@@ -35,10 +34,13 @@ const CUENTAS_COMPARTIDAS: { cuenta: Cuenta; nombre: string; explicacion: string
 ];
 
 /**
- * Las vendedoras y los PIN para entrar. La lista sale del personal que ya
- * capturaron en la bodega: es la misma gente, no hay por que escribirla dos
- * veces. Una vendedora no necesita PIN para aparecer al cobrar: basta con
- * que este en la lista. Para entrar se usan los PIN de VENTAS y TIANGUIS.
+ * Los PIN para entrar y quien aparece al cobrar.
+ *
+ * Se entra solo con las cuentas VENTAS y TIANGUIS; las vendedoras no tienen
+ * PIN propio. Aqui se decide quien sale en la lista de "quien hizo la
+ * venta" y en que lugar. La lista sale del personal que ya capturaron en la
+ * bodega (es la misma gente, no hay por que escribirla dos veces), asi que
+ * tambien sale la gente de bodega: a esa se le pone "No aparece".
  */
 export default function GestorVendedoras({
   personal,
@@ -48,14 +50,14 @@ export default function GestorVendedoras({
   /** Que cuentas compartidas ya tienen PIN. */
   conPin: Record<Cuenta, boolean>;
 }) {
-  const [editando, setEditando] = useState<number | null>(null);
-  const [pin, setPin] = useState("");
-  const [rol, setRol] = useState("vendedora");
   const [aviso, setAviso] = useState<{ tipo: "ok" | "error"; texto: string } | null>(null);
   const [nombreNueva, setNombreNueva] = useState("");
   const [vendeEnNueva, setVendeEnNueva] = useState<VendeEn>("tienda");
   const [pinCuenta, setPinCuenta] = useState("");
   const [editandoCuenta, setEditandoCuenta] = useState<Cuenta | null>(null);
+  // A quien se le pregunto "seguro que la eliminas?". Eliminar no tiene
+  // vuelta atras, asi que se pide un segundo toque.
+  const [eliminando, setEliminando] = useState<number | null>(null);
   const [pendiente, empezar] = useTransition();
 
   const avisar = (resultado: { ok: true; mensaje?: string } | { ok: false; error: string }) =>
@@ -74,42 +76,15 @@ export default function GestorVendedoras({
     });
   };
 
-  const guardar = (id: number) => {
-    empezar(async () => {
-      const resultado = await ponerPin(id, pin, rol);
-      if (resultado.ok) {
-        setAviso({ tipo: "ok", texto: resultado.mensaje ?? "Listo." });
-        setEditando(null);
-        setPin("");
-        setRol("vendedora");
-      } else {
-        setAviso({ tipo: "error", texto: resultado.error });
-      }
-    });
-  };
-
-  const quitar = (id: number) => {
-    empezar(async () => {
-      const resultado = await quitarPin(id);
-      setAviso(
-        resultado.ok
-          ? { tipo: "ok", texto: resultado.mensaje ?? "Listo." }
-          : { tipo: "error", texto: resultado.error }
-      );
-    });
-  };
-
   const darDeAlta = () => {
     empezar(async () => {
       const resultado = await agregarVendedora(nombreNueva, "Vendedora", vendeEnNueva);
-      if (resultado.ok) {
-        setAviso({ tipo: "ok", texto: resultado.mensaje ?? "Listo." });
-        setNombreNueva("");
-      } else {
-        setAviso({ tipo: "error", texto: resultado.error });
-      }
+      avisar(resultado);
+      if (resultado.ok) setNombreNueva("");
     });
   };
+
+  const aparecen = personal.filter((p) => p.vende_en !== "ninguno").length;
 
   return (
     <div className="space-y-4">
@@ -198,7 +173,7 @@ export default function GestorVendedoras({
           </div>
           <div>
             <label className="etiqueta" htmlFor="vende-en-nueva">
-              Vende en
+              Aparece en
             </label>
             <select
               id="vende-en-nueva"
@@ -206,7 +181,7 @@ export default function GestorVendedoras({
               value={vendeEnNueva}
               onChange={(e) => setVendeEnNueva(e.target.value as VendeEn)}
             >
-              {OPCIONES_VENDE_EN.map((o) => (
+              {OPCIONES_VENDE_EN.filter((o) => o.valor !== "ninguno").map((o) => (
                 <option key={o.valor} value={o.valor}>
                   {o.nombre}
                 </option>
@@ -218,16 +193,24 @@ export default function GestorVendedoras({
           </Boton>
         </div>
         <p className="mt-2 text-xs text-humo">
-          Queda en la misma lista de personal del sistema de bodega, no en una aparte. Al cobrar solo aparecen las
-          que venden en ese lugar: en el tianguis no salen las de la tienda.
+          Queda en la misma lista de personal del sistema de bodega, no en una aparte.
+        </p>
+      </Tarjeta>
+
+      <Tarjeta>
+        <p className="etiqueta mb-1">Quien aparece al cobrar</p>
+        <p className="text-sm text-humo">
+          Son las que salen en &quot;Quien hizo la venta&quot;: con VENTAS, las de la tienda; con TIANGUIS, las del
+          tianguis. A quien no vende (la gente de bodega) ponle &quot;No aparece&quot;. Se guarda en cuanto lo
+          cambias. Hoy aparecen {aparecen} de {personal.length}.
         </p>
       </Tarjeta>
 
       {personal.length === 0 ? (
         <Tarjeta>
           <p className="text-sm text-humo">
-            Todavia no hay personal dado de alta. Se captura en el sistema de bodega, en la pantalla de
-            Personal, y aqui aparece solo.
+            Todavia no hay personal dado de alta. Agregalas arriba, o en el sistema de bodega en Personal, y aqui
+            aparecen solas.
           </p>
         </Tarjeta>
       ) : (
@@ -235,24 +218,24 @@ export default function GestorVendedoras({
           {personal.map((persona) => (
             <li key={persona.id} className="px-4 py-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <span className="flex h-9 w-9 items-center justify-center rounded-full bg-crema text-humo">
+                <div className="flex min-w-0 items-center gap-3">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-crema text-humo">
                     <IconoPersona tamano={18} />
                   </span>
-                  <div>
-                    <p className="font-semibold text-tinta">{persona.nombre}</p>
+                  <div className="min-w-0">
+                    <p className={`font-semibold ${persona.vende_en === "ninguno" ? "text-humo" : "text-tinta"}`}>
+                      {persona.nombre}
+                    </p>
                     <p className="text-xs text-humo">{persona.puesto || "Sin puesto"}</p>
                   </div>
                 </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  {/* Donde sale al cobrar. Se guarda en cuanto se cambia. */}
+                <div className="flex items-center gap-2">
                   <label className="sr-only" htmlFor={`vende-en-${persona.id}`}>
-                    Donde vende {persona.nombre}
+                    Donde aparece {persona.nombre}
                   </label>
                   <select
                     id={`vende-en-${persona.id}`}
-                    className="campo !w-36 !py-1.5 text-sm"
+                    className="campo !w-40 !py-2 text-sm"
                     value={persona.vende_en}
                     disabled={pendiente}
                     onChange={(e) => {
@@ -266,67 +249,37 @@ export default function GestorVendedoras({
                       </option>
                     ))}
                   </select>
-                  {persona.rol === "duenio" ? <Insignia tono="vino">Duenio</Insignia> : null}
-                  {persona.tiene_pin ? (
-                    <Insignia tono="ok">
-                      <IconoCandado tamano={13} /> Con PIN
-                    </Insignia>
-                  ) : (
-                    // Sin PIN no entra por su cuenta, pero si aparece al cobrar:
-                    // con el PIN de VENTAS eso es lo normal, no un pendiente.
-                    <Insignia>Sin PIN propio</Insignia>
-                  )}
                   <Boton
-                    onClick={() => {
-                      setEditando(editando === persona.id ? null : persona.id);
-                      setPin("");
-                      setRol(persona.rol);
-                    }}
+                    variante="peligro"
+                    onClick={() => setEliminando(eliminando === persona.id ? null : persona.id)}
+                    disabled={pendiente}
                   >
-                    {persona.tiene_pin ? "Cambiar PIN" : "Poner PIN"}
+                    Eliminar
                   </Boton>
-                  {persona.tiene_pin ? (
-                    <Boton variante="peligro" onClick={() => quitar(persona.id)} disabled={pendiente}>
-                      Quitar
-                    </Boton>
-                  ) : null}
                 </div>
               </div>
 
-              {editando === persona.id ? (
-                <div className="mt-3 flex flex-wrap items-end gap-3 rounded-sm border border-linea bg-crema p-3">
-                  <div>
-                    <label className="etiqueta" htmlFor={`pin-${persona.id}`}>
-                      PIN nuevo
-                    </label>
-                    <input
-                      id={`pin-${persona.id}`}
-                      className="campo sin-flechas w-40 text-lg"
-                      inputMode="numeric"
-                      value={pin}
-                      maxLength={8}
-                      onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))}
-                      placeholder="4 numeros"
-                      autoComplete="off"
-                    />
-                  </div>
-                  <div>
-                    <label className="etiqueta" htmlFor={`rol-${persona.id}`}>
-                      Que puede ver
-                    </label>
-                    <select
-                      id={`rol-${persona.id}`}
-                      className="campo w-52"
-                      value={rol}
-                      onChange={(e) => setRol(e.target.value)}
+              {eliminando === persona.id ? (
+                <div className="mt-3 rounded-sm border border-rojo bg-rojo-palido p-3">
+                  <p className="text-sm text-tinta">
+                    <strong>Eliminar a {persona.nombre}.</strong> Ya no va a salir en ningun lado, ni aqui ni en el
+                    personal de la bodega, y no se puede deshacer. Sus ventas pasadas conservan su nombre.
+                  </p>
+                  <div className="mt-3 flex gap-2">
+                    <Boton onClick={() => setEliminando(null)}>Mejor no</Boton>
+                    <Boton
+                      variante="peligro"
+                      disabled={pendiente}
+                      onClick={() =>
+                        empezar(async () => {
+                          avisar(await eliminarVendedora(persona.id));
+                          setEliminando(null);
+                        })
+                      }
                     >
-                      <option value="vendedora">Cobrar y ventas del dia</option>
-                      <option value="duenio">Todo, incluidos reportes</option>
-                    </select>
+                      Si, eliminar
+                    </Boton>
                   </div>
-                  <Boton variante="primario" onClick={() => guardar(persona.id)} disabled={pendiente}>
-                    Guardar
-                  </Boton>
                 </div>
               ) : null}
             </li>

@@ -23,7 +23,7 @@ export async function entrar(_anterior: string | null, datos: FormData): Promise
       });
       redirect("/vendedoras");
     }
-    return "Todavia no hay vendedoras con PIN. Entra con el PIN del duenio para darlas de alta.";
+    return "Todavia no hay PIN de VENTAS ni de TIANGUIS. Entra con el PIN del duenio para ponerlos.";
   }
 
   if (pin === pinDelDuenio()) {

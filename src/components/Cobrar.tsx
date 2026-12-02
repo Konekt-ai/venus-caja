@@ -450,6 +450,7 @@ export default function Cobrar({
         folio,
         caja,
         vendedora_id: quien.id,
+        vendedora_nombre: quien.nombre,
         cobro: cuenta.nombre,
         lineas,
         descuento_tipo: descuentoTipo,

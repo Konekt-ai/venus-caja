@@ -117,9 +117,7 @@ export type Vendedora = {
   id: number;
   nombre: string;
   puesto: string;
-  rol: string;
-  tiene_pin: boolean;
-  /** Donde vende: al cobrar solo sale en la lista de ese lugar. */
+  /** Donde aparece al cobrar: solo sale en la lista de ese lugar ('ninguno', en ninguna). */
   vende_en: VendeEn;
 };
 
@@ -128,8 +126,6 @@ export function listarVendedoras(soloActivas = true): Vendedora[] {
   const filas = getDb()
     .prepare(
       `SELECT p.id, p.nombre, p.puesto,
-              COALESCE(v.rol, 'vendedora') AS rol,
-              CASE WHEN COALESCE(v.pin_hash,'') = '' THEN 0 ELSE 1 END AS tiene_pin,
               COALESCE(v.vende_en, 'tienda') AS vende_en
          FROM personal p
          LEFT JOIN caja_vendedoras v ON v.personal_id = p.id
@@ -141,24 +137,18 @@ export function listarVendedoras(soloActivas = true): Vendedora[] {
     id: number;
     nombre: string;
     puesto: string;
-    rol: string;
-    tiene_pin: number;
     vende_en: string;
   }[];
 
-  return filas.map((f) => ({
-    ...f,
-    tiene_pin: f.tiene_pin === 1,
-    vende_en: esVendeEn(f.vende_en) ? f.vende_en : "tienda",
-  }));
+  return filas.map((f) => ({ ...f, vende_en: esVendeEn(f.vende_en) ? f.vende_en : "tienda" }));
 }
 
 /**
  * Las que pueden quedar como quien hizo la venta en un lugar: el personal
- * activo de la bodega que vende ahi (o en los dos lados), tengan PIN o no.
- * Una vendedora no necesita PIN para vender: se entra con el de VENTAS o el
- * de TIANGUIS y aqui se elige su nombre. Esas cuentas no estan en
- * 'personal', asi que nunca salen en esta lista.
+ * activo de la bodega que vende ahi (o en los dos lados). Se entra con el
+ * PIN de VENTAS o el de TIANGUIS y aqui se elige su nombre; esas cuentas no
+ * estan en 'personal', asi que nunca salen en esta lista. Quien esta como
+ * 'No aparece' (la gente de bodega) tampoco.
  */
 export function quienesVenden(lugar: Lugar = "tienda"): QuienVende[] {
   return listarVendedoras(true)

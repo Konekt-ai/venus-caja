@@ -61,6 +61,11 @@ export type VentaParaGuardar = {
   /** Quien hizo la venta: se elige al cobrar. */
   vendedora_id: number | null;
   /**
+   * Su nombre, por si para cuando la venta llegue (cobrada sin internet) ya
+   * la eliminaron del personal: asi la venta se guarda igual, a su nombre.
+   */
+  vendedora_nombre?: string;
+  /**
    * Con que cuenta se cobro (una vendedora o VENTAS). Puede no ser quien
    * vendio: una atiende a la clienta y otra le cobra.
    */

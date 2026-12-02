@@ -1,17 +1,18 @@
 import "server-only";
 import crypto from "node:crypto";
 import { cookies } from "next/headers";
-import { getDb, guardarAjuste, leerAjuste } from "./db";
+import { guardarAjuste, leerAjuste } from "./db";
 import type { Lugar } from "./lugar";
 
 /**
  * Quien esta cobrando.
  *
  * La URL de la caja es publica (la tienda entra por internet), asi que hay
- * llave desde el primer dia. Se entra con un PIN corto: el de una vendedora
- * o el de una cuenta compartida (VENTAS en la tienda, TIANGUIS en el
- * tianguis), con el que entran todas. Quien VENDIO no sale de aqui: se
- * elige al cobrar, porque una atiende a la clienta y otra le cobra.
+ * llave desde el primer dia. Se entra solo con el PIN de una cuenta
+ * compartida (VENTAS en la tienda, TIANGUIS en el tianguis), con el que
+ * entran todas, o con el del duenio. Las vendedoras no tienen PIN propio:
+ * quien VENDIO se elige al cobrar, porque una atiende a la clienta y otra
+ * le cobra.
  */
 
 /**
@@ -73,20 +74,6 @@ export function derivarPin(pin: string, sal: string): string {
   return crypto.pbkdf2Sync(pin, sal, 120000, 32, "sha256").toString("base64");
 }
 
-export function guardarPin(personalId: number, pin: string, rol = "vendedora"): void {
-  const sal = crypto.randomBytes(16).toString("base64");
-  const hash = derivarPin(pin, sal);
-  getDb()
-    .prepare(
-      `INSERT INTO caja_vendedoras (personal_id, pin_hash, pin_sal, rol)
-       VALUES (?, ?, ?, ?)
-       ON CONFLICT(personal_id) DO UPDATE SET pin_hash = excluded.pin_hash,
-                                              pin_sal  = excluded.pin_sal,
-                                              rol      = excluded.rol`
-    )
-    .run(personalId, hash, sal, rol);
-}
-
 /** Pone o cambia el PIN de una cuenta compartida. */
 export function guardarPinCuenta(cuenta: CuentaCompartida, pin: string): void {
   const { clave } = CUENTAS[cuenta];
@@ -124,33 +111,14 @@ function cuentaDelPin(pin: string): CuentaCompartida | null {
 
 export type Entrada = { ok: true; sesion: Sesion } | { ok: false; error: string };
 
-/** Busca a quien le toca ese PIN. Nadie teclea su nombre: solo el PIN. */
+/**
+ * Busca a que cuenta le toca ese PIN: VENTAS o TIANGUIS. Los PIN que
+ * llegaron a tener las vendedoras se quedan guardados en caja_vendedoras,
+ * pero ya no abren la caja: se entra con la cuenta y se elige quien vende.
+ */
 export function verificarPin(pin: string): Entrada {
   const limpio = (pin ?? "").trim();
   if (!/^\d{4,8}$/.test(limpio)) return { ok: false, error: "El PIN son de 4 a 8 numeros." };
-
-  const filas = getDb()
-    .prepare(
-      `SELECT v.personal_id, v.pin_hash, v.pin_sal, v.rol, p.nombre
-         FROM caja_vendedoras v
-         JOIN personal p ON p.id = v.personal_id
-        WHERE v.activa = 1 AND v.pin_hash <> ''`
-    )
-    .all() as { personal_id: number; pin_hash: string; pin_sal: string; rol: string; nombre: string }[];
-
-  for (const fila of filas) {
-    if (coincide(limpio, fila.pin_sal, fila.pin_hash)) {
-      return {
-        ok: true,
-        sesion: {
-          id: fila.personal_id,
-          nombre: fila.nombre,
-          rol: fila.rol,
-          vence: Date.now() + DURACION_HORAS * 3600 * 1000,
-        },
-      };
-    }
-  }
 
   const cuenta = cuentaDelPin(limpio);
   if (cuenta) {
@@ -181,6 +149,10 @@ function desempaquetar(galleta: string): Sesion | null {
     // hay que preguntar si el id es un numero, no si "tiene valor": un cero
     // se lee como vacio y dejaba al duenio sin poder abrir sus pantallas.
     if (typeof sesion?.id !== "number" || !sesion.nombre || sesion.vence < Date.now()) return null;
+    // Las sesiones abiertas con el PIN de una vendedora (de antes de que se
+    // entrara solo con VENTAS o TIANGUIS) ya no valen: tienen que volver a
+    // entrar con la cuenta. Quedan el duenio (0) y las cuentas (negativos).
+    if (sesion.id > 0) return null;
     return sesion;
   } catch {
     return null;
@@ -226,10 +198,7 @@ export function pinDelDuenio(): string {
   return (process.env.VENUS_PIN_DUENIO || "1234").trim();
 }
 
+/** true si ya se puede entrar a cobrar: VENTAS o TIANGUIS tienen PIN. */
 export function hayAlgunPin(): boolean {
-  if (hayPinCuenta("ventas") || hayPinCuenta("tianguis")) return true;
-  const fila = getDb()
-    .prepare(`SELECT COUNT(*) AS n FROM caja_vendedoras WHERE pin_hash <> '' AND activa = 1`)
-    .get() as { n: number };
-  return fila.n > 0;
+  return hayPinCuenta("ventas") || hayPinCuenta("tianguis");
 }

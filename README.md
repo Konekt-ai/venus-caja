@@ -79,31 +79,38 @@ una sola prenda se le cambia el precio solo en esta venta.
 
 ### Entrar, cambiar de turno y salir
 
-Lo normal es entrar con el **PIN de VENTAS**, que es uno solo para todas (el
-duenio lo pone en **Vendedoras**). VENTAS no es una persona: no aparece en la
-lista de vendedoras ni en la bodega. Tambien se puede dar un PIN propio a una
-vendedora. La sesion dura doce horas: una jornada completa, para que no se
-cierre a media tarde.
+Se entra con el **PIN de VENTAS** (la tienda) o el **PIN de TIANGUIS**, uno
+solo para todas; los pone el duenio en **Vendedoras**. Las vendedoras no
+tienen PIN propio: al cobrar se elige quien hizo la venta. VENTAS y TIANGUIS
+no son personas: no aparecen en la lista de vendedoras ni en la bodega. El
+duenio entra con su propio PIN (el de `.env.local`), que no cobra. La sesion
+dura doce horas: una jornada completa, para que no se cierre a media tarde.
 
 ### Quien hizo la venta
 
 Al cobrar (`F4`), arriba de la ventana se elige **quien hizo la venta**, porque
 muchas veces una atiende a la clienta y otra le cobra. Con el teclado: la
 primera letra del nombre y Enter, y el cursor pasa a "con cuanto paga". Sin
-elegirla no deja cobrar. Si se entro con el PIN propio de una vendedora, ya
-viene elegida ella, pero se puede cambiar.
+elegirla no deja cobrar.
 
 La venta queda a nombre de quien la hizo (en el ticket, en los reportes y en
 la bodega). En **Ventas del dia** se ve ademas con que cuenta se cobro.
 
-Para que alguien aparezca en la lista basta con darla de alta en
-**Vendedoras** (o en Personal, en la bodega); no necesita PIN. Ahi mismo se
-elige **donde vende** cada una: *Tienda*, *Tianguis* o *Los dos*. Al cobrar
-solo salen las de ese lugar, asi que en el tianguis no aparecen las de la
-tienda. Quien no tiene nada elegido es de la tienda.
+Quien aparece en esa lista lo decide el duenio en **Vendedoras**: ahi se
+agrega una vendedora nueva y, a cada persona del personal, se le elige
+**donde aparece**: *Tienda*, *Tianguis*, *Los dos* o *No aparece* (la gente
+de bodega, que tambien esta en el personal). Al cobrar solo salen las de ese
+lugar, asi que en el tianguis no aparecen las de la tienda. Quien no tiene
+nada elegido aparece en la tienda.
+
+A quien ya no trabaja ahi se le da **Eliminar** (pide confirmar). Se borra por
+completo: ya no sale en la caja ni en el personal de la bodega, y no se puede
+deshacer. Sus ventas pasadas conservan su nombre. Si alguien cobro sin
+internet a su nombre y la eliminaron antes de que la venta subiera, la venta
+se guarda igual, a ese nombre.
 
 Para entregar el turno se aprieta `F10` o se toca el nombre de arriba a la
-derecha, y la otra entra con su PIN. **La venta que este a medias no
+derecha, y se vuelve a entrar. **La venta que este a medias no
 se pierde**: se queda guardada en la computadora y reaparece en cuanto la
 siguiente entra. Lo mismo pasa si alguien recarga la pagina sin querer o si se
 va la luz un momento.
@@ -152,8 +159,8 @@ descuentos, precio de una sola venta y sigue cobrando sin senal.
 ### Inventario (tienda y tianguis)
 
 Debajo del encabezado van las pestanas **Cobrar | Inventario**, a lo ancho
-para tocarlas con el pulgar. Las ve cualquiera que cobre: con VENTAS o con
-el PIN de una vendedora, el inventario es el de la **tienda**; con TIANGUIS,
+para tocarlas con el pulgar. Las ve cualquiera que cobre: con VENTAS, el
+inventario es el de la **tienda**; con TIANGUIS,
 el del **tianguis**. El duenio no las ve (no cobra). Inventario es una
 pantalla aparte, para no llenar la de cobrar:
 
@@ -248,8 +255,8 @@ alcanza.
 - **Reportes** — ventas por dia, semana y mes; lo mas vendido por piezas y por
   dinero; como va cada vendedora; y las ventas por forma de pago. Todo se puede
   bajar a Excel.
-- **Vendedoras** — quien puede quedar como quien hizo la venta, el PIN de
-  VENTAS y los PIN propios.
+- **Vendedoras** — los PIN de VENTAS y TIANGUIS, quien aparece al cobrar
+  en cada lugar, y eliminar a quien ya no trabaja ahi.
 - **Etiquetas** — imprimir los codigos de barras de la propia tienda.
 - **Ajustes** — respaldo, el candado del inventario y la actualizacion.
 

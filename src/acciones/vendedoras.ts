@@ -5,7 +5,6 @@ import { getDb } from "@/lib/db";
 import {
   CUENTAS,
   esDuenio,
-  guardarPin,
   guardarPinCuenta,
   pinDelDuenio,
   quitarPinCuenta,
@@ -14,32 +13,8 @@ import {
   type CuentaCompartida,
 } from "@/lib/sesion";
 import { EL_LUGAR, esVendeEn, type VendeEn } from "@/lib/lugar";
+import { eliminarPersona } from "@/lib/personal";
 import type { Resultado } from "@/lib/tipos";
-
-/**
- * Las vendedoras son las mismas personas que ya estan dadas de alta en el
- * sistema de bodega (la tabla 'personal'). Aqui no se vuelven a capturar:
- * solo se les pone el PIN con el que van a firmar sus ventas.
- */
-export async function ponerPin(personalId: number, pin: string, rol: string): Promise<Resultado> {
-  const sesion = await sesionActual();
-  if (!esDuenio(sesion)) return { ok: false, error: "Solo el duenio puede cambiar los PIN." };
-
-  const limpio = (pin ?? "").trim();
-  if (!/^\d{4,8}$/.test(limpio)) return { ok: false, error: "El PIN son de 4 a 8 numeros." };
-
-  const persona = getDb().prepare("SELECT nombre FROM personal WHERE id = ?").get(personalId) as
-    | { nombre: string }
-    | undefined;
-  if (!persona) return { ok: false, error: "No se encontro a esa persona en el personal de la bodega." };
-
-  const ocupado = pinOcupado(limpio, personalId);
-  if (ocupado) return { ok: false, error: ocupado };
-
-  guardarPin(personalId, limpio, rol === "duenio" ? "duenio" : "vendedora");
-  revalidatePath("/vendedoras");
-  return { ok: true, mensaje: `${persona.nombre} ya puede entrar con su PIN.` };
-}
 
 /**
  * Por que un PIN no se puede usar, o null si esta libre.
@@ -88,17 +63,6 @@ export async function quitarPinDeCuenta(cuenta: CuentaCompartida): Promise<Resul
   return { ok: true, mensaje: `Se quito el PIN de ${CUENTAS[cuenta].nombre}. Ya nadie entra con el.` };
 }
 
-export async function quitarPin(personalId: number): Promise<Resultado> {
-  const sesion = await sesionActual();
-  if (!esDuenio(sesion)) return { ok: false, error: "Solo el duenio puede cambiar los PIN." };
-
-  getDb()
-    .prepare(`UPDATE caja_vendedoras SET pin_hash = '', pin_sal = '' WHERE personal_id = ?`)
-    .run(personalId);
-  revalidatePath("/vendedoras");
-  return { ok: true, mensaje: "Se le quito el PIN. Ya no puede entrar a la caja." };
-}
-
 /**
  * Dar de alta a una vendedora.
  *
@@ -136,8 +100,21 @@ export async function cambiarVendeEn(personalId: number, vendeEn: string): Promi
 
   guardarVendeEn(personalId, vendeEn);
   revalidatePath("/vendedoras");
+  if (vendeEn === "ninguno") return { ok: true, mensaje: `${persona.nombre} ya no aparece al cobrar.` };
   const donde = vendeEn === "ambos" ? "en la tienda y en el tianguis" : `en ${EL_LUGAR[vendeEn]}`;
   return { ok: true, mensaje: `${persona.nombre} sale al cobrar ${donde}.` };
+}
+
+/** Eliminar a una persona por completo (ver eliminarPersona). Solo el duenio. */
+export async function eliminarVendedora(personalId: number): Promise<Resultado> {
+  const sesion = await sesionActual();
+  if (!esDuenio(sesion)) return { ok: false, error: "Solo el duenio puede eliminar a una vendedora." };
+
+  const nombre = eliminarPersona(personalId);
+  if (!nombre) return { ok: false, error: "Esa persona ya no estaba en la lista." };
+
+  revalidatePath("/vendedoras");
+  return { ok: true, mensaje: `Se elimino a ${nombre}. Sus ventas pasadas conservan su nombre.` };
 }
 
 export async function agregarVendedora(nombre: string, puesto: string, vendeEn = "tienda"): Promise<Resultado> {

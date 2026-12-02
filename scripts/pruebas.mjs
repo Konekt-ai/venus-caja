@@ -1052,6 +1052,63 @@ comprobar(
 );
 ponerVendeEn.run(vendedora.id, "tienda");
 
+ponerVendeEn.run(deTianguis, "ninguno");
+comprobar(
+  "quien esta como No aparece no sale en ninguna lista",
+  !ids("tienda").includes(deTianguis) && !ids("tianguis").includes(deTianguis)
+);
+
+// Ya solo se entra con VENTAS o TIANGUIS: el PIN que llego a tener una
+// vendedora se queda guardado, pero ya no abre la caja.
+const salVieja = "sal-de-prueba";
+db.prepare("UPDATE caja_vendedoras SET pin_hash = ?, pin_sal = ? WHERE personal_id = ?").run(
+  sesionLib.derivarPin("6060", salVieja),
+  salVieja,
+  deTianguis
+);
+comprobar("el PIN propio de una vendedora ya no abre la caja", sesionLib.verificarPin("6060").ok === false);
+
+// Eliminar a una vendedora: se va por completo, pero lo que vendio conserva su nombre.
+const aEliminar = Number(
+  db.prepare("INSERT INTO personal (nombre, puesto) VALUES ('BETY TEMPORAL', 'vendedora')").run().lastInsertRowid
+);
+ponerVendeEn.run(aEliminar, "tienda");
+const ventaDeBety = registrarVenta({
+  ...venta({ id: "prueba-de-bety", lineas: [linea(B, 1, 45000)], forma_pago: "tarjeta" }),
+  vendedora_id: aEliminar,
+  vendedora_nombre: "BETY TEMPORAL",
+});
+comprobar("se cobra a nombre de la vendedora", ventaDeBety.ok === true);
+const { eliminarPersona } = await import(pathToFileURL(path.join(RAIZ, "src", "lib", "personal.ts")).href);
+iguales("eliminar dice a quien se elimino", eliminarPersona(aEliminar), "BETY TEMPORAL");
+iguales("eliminar a quien ya no esta no hace nada", eliminarPersona(aEliminar), null);
+comprobar("eliminada, ya no sale en ninguna lista", !ids("tienda").includes(aEliminar) && !ids("tianguis").includes(aEliminar));
+comprobar(
+  "y tampoco queda su renglon de la caja",
+  !db.prepare("SELECT 1 FROM caja_vendedoras WHERE personal_id = ?").get(aEliminar)
+);
+iguales(
+  "su venta de antes conserva su nombre",
+  db.prepare("SELECT vendedora, vendedora_id FROM caja_ventas WHERE id = 'prueba-de-bety'").get(),
+  { vendedora: "BETY TEMPORAL", vendedora_id: null }
+);
+const sinSenal = registrarVenta({
+  ...venta({ id: "prueba-de-bety-sin-senal", lineas: [linea(B, 1, 45000)], forma_pago: "tarjeta" }),
+  vendedora_id: aEliminar,
+  vendedora_nombre: "BETY TEMPORAL",
+});
+comprobar(
+  "una venta cobrada sin senal que sube despues de eliminarla se guarda a su nombre",
+  sinSenal.ok === true &&
+    db.prepare("SELECT vendedora FROM caja_ventas WHERE id = 'prueba-de-bety-sin-senal'").get()?.vendedora === "BETY TEMPORAL",
+  sinSenal.ok ? "" : sinSenal.error
+);
+comprobar(
+  "sin nombre ni persona que exista no se cobra",
+  registrarVenta({ ...venta({ id: "prueba-nadie", lineas: [linea(B, 1, 45000)], forma_pago: "tarjeta" }), vendedora_id: aEliminar }).ok === false
+);
+comprobar("y no cuenta como que ya hay PIN para entrar", sesionLib.hayAlgunPin() === true && sesionLib.hayPinCuenta("tianguis"));
+
 sesionLib.quitarPinCuenta("tianguis");
 comprobar("al quitar el PIN de TIANGUIS ya nadie entra con el", sesionLib.verificarPin("7391").ok === false);
 

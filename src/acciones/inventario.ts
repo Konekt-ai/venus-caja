@@ -15,9 +15,8 @@ import type { Resultado } from "@/lib/tipos";
 /**
  * Entradas y salidas de inventario desde la caja: lo que llega de la bodega,
  * lo que regresa y el cierre del tianguis. Lo puede registrar cualquiera que
- * cobre (VENTAS, TIANGUIS o una vendedora con su PIN), cada quien sobre su
- * lugar; el duenio no, porque no cobra en ninguno. Firma la cuenta con la
- * que se entro.
+ * cobre (con VENTAS o con TIANGUIS), cada quien sobre su lugar; el duenio
+ * no, porque no cobra en ninguno. Firma la cuenta con la que se entro.
  */
 async function quienYDonde(): Promise<{ persona: string; lugar: Lugar } | null> {
   const sesion = await sesionActual();

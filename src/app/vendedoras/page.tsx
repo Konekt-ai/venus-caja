@@ -11,13 +11,14 @@ export default async function Pagina() {
   if (!sesion) redirect("/entrar");
   if (!esDuenio(sesion)) redirect("/");
 
-  const personal = listarVendedoras(false);
+  // Solo el personal activo: quien dieron de baja en la bodega no se muestra.
+  const personal = listarVendedoras(true);
 
   return (
     <main className="mx-auto w-full max-w-4xl p-6">
       <TituloPagina
         titulo="Vendedoras"
-        descripcion="Son las mismas personas del sistema de bodega. Al cobrar se elige de esta lista quien hizo la venta."
+        descripcion="Los PIN para entrar (VENTAS y TIANGUIS) y quien aparece al cobrar en &quot;Quien hizo la venta&quot;."
         accion={<BotonEnlace href="/">Ir a cobrar</BotonEnlace>}
       />
       <GestorVendedoras

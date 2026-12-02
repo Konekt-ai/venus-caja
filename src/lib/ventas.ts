@@ -170,12 +170,17 @@ export function registrarVenta(venta: VentaParaGuardar, cajaPorOmision = nombreC
 
       // Quien vendio se elige al cobrar y tiene que ser alguien del personal.
       // No se pide que siga activa: una venta cobrada sin internet puede
-      // subirse despues de que la dieron de baja, y no por eso se pierde.
-      const vendedora = venta.vendedora_id
+      // subirse despues de que la dieron de baja, y no por eso se pierde. Si
+      // de plano ya la eliminaron, la venta trae su nombre y se guarda con el
+      // (sin el numero de persona, que ya no existe).
+      const enPersonal = venta.vendedora_id
         ? (db.prepare("SELECT id, nombre FROM personal WHERE id = ?").get(venta.vendedora_id) as
             | { id: number; nombre: string }
             | undefined)
         : undefined;
+      const nombreQueTrae = (venta.vendedora_nombre ?? "").trim().slice(0, 60);
+      const vendedora: { id: number | null; nombre: string } | undefined =
+        enPersonal ?? (venta.vendedora_id && nombreQueTrae ? { id: null, nombre: nombreQueTrae } : undefined);
       if (!vendedora) throw new ErrorDeVenta("Falta decir quien hizo la venta.");
       const cobro = (venta.cobro ?? "").trim().slice(0, 60);
 

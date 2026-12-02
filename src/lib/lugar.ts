@@ -21,19 +21,21 @@ export const EL_LUGAR: Record<Lugar, string> = {
 };
 
 /**
- * Donde vende una vendedora: en uno de los dos lugares o en los dos. Al
+ * Donde aparece una persona del personal al cobrar: en uno de los dos
+ * lugares, en los dos, o en ninguno (la gente de bodega que no vende). Al
  * cobrar solo aparecen las que venden en ese lugar.
  */
-export type VendeEn = Lugar | "ambos";
+export type VendeEn = Lugar | "ambos" | "ninguno";
 
 export const OPCIONES_VENDE_EN: { valor: VendeEn; nombre: string }[] = [
   { valor: "tienda", nombre: "Tienda" },
   { valor: "tianguis", nombre: "Tianguis" },
   { valor: "ambos", nombre: "Los dos" },
+  { valor: "ninguno", nombre: "No aparece" },
 ];
 
 export function esVendeEn(valor: unknown): valor is VendeEn {
-  return valor === "tienda" || valor === "tianguis" || valor === "ambos";
+  return valor === "tienda" || valor === "tianguis" || valor === "ambos" || valor === "ninguno";
 }
 
 export function esLugar(valor: unknown): valor is Lugar {
